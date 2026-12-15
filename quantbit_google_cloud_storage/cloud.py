@@ -298,23 +298,60 @@ def cleanup_local_file(doc, method=None):
 
 from frappe.core.doctype.file.file import File
 
+# class CustomFileOverride(File):
+# 	def get_content(self):
+# 		"""
+# 		Intercepts content fetching. If the file is stored on GCS/S3, 
+# 		it streams it into memory directly instead of breaking on open().
+# 		"""
+# 		if self.file_url and (self.file_url.startswith("http://") or self.file_url.startswith("https://")):
+# 			try:
+# 				response = requests.get(self.file_url, timeout=60)
+# 				response.raise_for_status()
+# 				return response.content
+# 			except Exception as e:
+# 				frappe.log_error(title="GCS Data Import Stream Failure")
+# 				frappe.throw(_("Could not fetch remote file for processing: {0}").format(str(e)))
+		
+# 		# Fallback to stock Frappe behavior for actual local files
+# 		return super().get_content()
 class CustomFileOverride(File):
-	def get_content(self):
+	def get_content(self, *args, **kwargs):
 		"""
-		Intercepts content fetching. If the file is stored on GCS/S3, 
+		Intercepts content fetching. If the file is stored on GCS/S3,
 		it streams it into memory directly instead of breaking on open().
 		"""
+		if self.is_folder or self.get("content"):
+			return super().get_content(*args, **kwargs)
+
 		if self.file_url and (self.file_url.startswith("http://") or self.file_url.startswith("https://")):
 			try:
 				response = requests.get(self.file_url, timeout=60)
 				response.raise_for_status()
-				return response.content
+				content = response.content
+
+				encodings = args[0] if args else kwargs.get("encodings")
+				if encodings is None:
+					try:
+						content = content.decode()
+					except UnicodeDecodeError:
+						pass
+				else:
+					for encoding in encodings:
+						try:
+							content = content.decode(encoding)
+							break
+						except UnicodeDecodeError:
+							continue
+
+				self._content = content
+				return self._content
 			except Exception as e:
 				frappe.log_error(title="GCS Data Import Stream Failure")
 				frappe.throw(_("Could not fetch remote file for processing: {0}").format(str(e)))
-		
+
 		# Fallback to stock Frappe behavior for actual local files
-		return super().get_content()
+		return super().get_content(*args, **kwargs)
 
 def delete_file_after_import(doc, method=None):
 	"""
